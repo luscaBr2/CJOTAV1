@@ -10,6 +10,15 @@ import {
 
 // Escala dos personagens na arena
 const ESCALA_PERSONAGENS = 1.4;
+const ESCALA_POR_TIPO = {
+    ursos: 1.85,
+    pesado: 1.7,
+    prototipo: 1.8,
+};
+
+function obterEscalaEntidade(tipoChave) {
+    return ESCALA_POR_TIPO[tipoChave] || ESCALA_PERSONAGENS;
+}
 
 // Cena de batalha principal, controla os ataques, esquiva, aliados e inimigos
 export class CenaBatalha extends Phaser.Scene {
@@ -530,15 +539,16 @@ export class CenaBatalha extends Phaser.Scene {
             aliado.anims.play("anim_castor_parado_sul", true);
         } else if (tipoChave === "ursos") {
             // Sprite animado do urso guerreiro
+            const escalaUrso = obterEscalaEntidade(tipoChave);
             aliado = this.physics.add.sprite(x, y, "urso_parado_sul");
-            aliado.setScale(ESCALA_PERSONAGENS);
+            aliado.setScale(escalaUrso);
             aliado.body.setCollideWorldBounds(true);
             aliado.body.setSize(40, 42);
             this.ajustarOffsetColisaoEntidade(aliado);
             aliado.setDepth(8);
             aliado.direcaoOlhar = "sul";
             aliado.estaAtacando = false;
-            aliado.raio = Math.round(28 * ESCALA_PERSONAGENS);
+            aliado.raio = Math.round(28 * escalaUrso);
             aliado.anims.play("anim_urso_parado_sul", true);
         } else {
             // Tropas sem spritesheet dedicado (como ursos) usam representação geométrica
@@ -702,9 +712,10 @@ export class CenaBatalha extends Phaser.Scene {
         if (!dadosTipo) return;
 
         // Cria o sprite físico com a textura do robô
+        const escalaRobo = obterEscalaEntidade(tipoChave);
         const texturaInicial = `robo_${tipoChave}_parado_sul`;
         const robo = this.physics.add.sprite(x, y, texturaInicial);
-        robo.setScale(ESCALA_PERSONAGENS);
+        robo.setScale(escalaRobo);
         robo.body.setCollideWorldBounds(true);
 
         // Dimensões do corpo físico e raio para posicionar a barra de vida
@@ -715,7 +726,7 @@ export class CenaBatalha extends Phaser.Scene {
         if (tipoChave === "pesado") {
             bodyW = 44;
             bodyH = 44;
-            raio = 28;
+            raio = 30;
         } else if (tipoChave === "prototipo") {
             bodyW = 46;
             bodyH = 46;
@@ -737,7 +748,7 @@ export class CenaBatalha extends Phaser.Scene {
         robo.barraVida = barraVida;
         robo.tipoChave = tipoChave;
         robo.tipo = dadosTipo;
-        robo.raio = Math.round(raio * ESCALA_PERSONAGENS);
+        robo.raio = Math.round(raio * escalaRobo);
         robo.vida = dadosTipo.vida;
         robo.vidaMaxima = dadosTipo.vida;
         robo.proximoAtaqueAte = 0;
@@ -1998,9 +2009,21 @@ export class CenaBatalha extends Phaser.Scene {
                 true,
                 this.baixasDoCombate,
             );
-            this.scene.start("CenaRelatorioBatalha", {
-                fimDeJogo: resultado.fimDeJogo,
+            this.abrirFluxoPosBatalha(resultado);
+        });
+    }
+
+    abrirFluxoPosBatalha(resultado) {
+        if (resultado.fimDeJogo) {
+            this.scene.start("CenaHistoria", {
+                modo: "derrota",
+                fimDeJogo: true,
             });
+            return;
+        }
+
+        this.scene.start("CenaRelatorioBatalha", {
+            fimDeJogo: false,
         });
     }
 
@@ -2073,9 +2096,7 @@ export class CenaBatalha extends Phaser.Scene {
             tamanhoFonte: 15,
             profundidade: 122,
             aoClicar: () => {
-                this.scene.start("CenaRelatorioBatalha", {
-                    fimDeJogo: resultado.fimDeJogo,
-                });
+                this.abrirFluxoPosBatalha(resultado);
             },
         });
     }
@@ -2130,14 +2151,14 @@ export class CenaBatalha extends Phaser.Scene {
 
         // Linha de contadores: Aliados e Robôs
         this.textoAliados = this.add
-            .text(70, 68, "🛡️ Aliados: 0", {
+            .text(70, 68, "Aliados: 0", {
                 fontSize: "12px",
                 color: "#8ec7ff",
             })
             .setDepth(31);
 
         this.textoRobos = this.add
-            .text(175, 68, "🤖 Robôs: 0", {
+            .text(175, 68, " Robôs: 0", {
                 fontSize: "12px",
                 color: "#ff9494",
             })
@@ -2218,7 +2239,7 @@ export class CenaBatalha extends Phaser.Scene {
         const robosVivos = this.grupoInimigos?.countActive(true) || 0;
         const robosRestantes = robosVivos + (this.robosParaGerar?.length || 0);
 
-        this.textoAliados?.setText(`🛡️ Aliados: ${aliadosVivos}`);
-        this.textoRobos?.setText(`🤖 Robôs: ${robosRestantes}`);
+        this.textoAliados?.setText(`Aliados: ${aliadosVivos}`);
+        this.textoRobos?.setText(`Robôs: ${robosRestantes}`);
     }
 }

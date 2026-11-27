@@ -35,13 +35,23 @@ export const CENAS_HISTORIA = [
     },
 ];
 
+const CENA_DERROTA = {
+    numero: 1,
+    chave: "historia_derrota",
+    texto: "Sem defesas restantes, a Grande Represa caiu diante do avanço dos robôs, e a resistência dos animais foi vencida.",
+};
+
 // Cena da história com slides e textos
 export class CenaHistoria extends Phaser.Scene {
     constructor() {
         super("CenaHistoria");
     }
 
-    init() {
+    init(dados) {
+        this.modo = dados?.modo || "historia";
+        this.fimDeJogo = !!dados?.fimDeJogo;
+        this.ehDerrota = this.modo === "derrota";
+        this.cenas = this.ehDerrota ? [CENA_DERROTA] : CENAS_HISTORIA;
         this.indiceCena = 0;
         this.emTransicao = false;
         this.botoesNavegacao = [];
@@ -53,19 +63,21 @@ export class CenaHistoria extends Phaser.Scene {
 
         this.cameras.main.setBackgroundColor("#0c130e");
 
-        // Botão PULAR no canto superior direito para retorno rápido ao menu
-        criarBotaoSemIcone(this, {
-            x: 1060,
-            y: 28,
-            texto: "PULAR",
-            largura: 110,
-            altura: 34,
-            tamanhoFonte: 13,
-            cor: 0x223528,
-            corHover: 0x314e3b,
-            corBorda: 0x5a7c64,
-            aoClicar: () => this.voltarAoMenu(),
-        });
+        // Botão PULAR apenas na introdução da história
+        if (!this.ehDerrota) {
+            criarBotaoSemIcone(this, {
+                x: 1060,
+                y: 28,
+                texto: "PULAR",
+                largura: 110,
+                altura: 34,
+                tamanhoFonte: 13,
+                cor: 0x223528,
+                corHover: 0x314e3b,
+                corBorda: 0x5a7c64,
+                aoClicar: () => this.voltarAoMenu(),
+            });
+        }
 
         // Moldura externa da imagem
         this.quadroImagem = this.add
@@ -74,7 +86,7 @@ export class CenaHistoria extends Phaser.Scene {
 
         // Imagem da cena atual
         this.spriteImagem = this.add
-            .image(576, 260, "historia_cena1")
+            .image(576, 260, this.cenas[0].chave)
             .setDisplaySize(820, 458);
 
         // Caixa da legenda narrativa na parte inferior da imagem
@@ -126,14 +138,17 @@ export class CenaHistoria extends Phaser.Scene {
             this.avancarCena();
         } else if (Phaser.Input.Keyboard.JustDown(this.teclaVoltarEsquerda)) {
             this.voltarCena();
-        } else if (Phaser.Input.Keyboard.JustDown(this.teclaEsc)) {
+        } else if (
+            !this.ehDerrota &&
+            Phaser.Input.Keyboard.JustDown(this.teclaEsc)
+        ) {
             this.voltarAoMenu();
         }
     }
 
     // Exibe a cena com ou sem transição
     exibirCena(indice, comTransicao = false) {
-        const dadosCena = CENAS_HISTORIA[indice];
+        const dadosCena = this.cenas[indice];
         if (!dadosCena) return;
 
         if (comTransicao) {
@@ -175,8 +190,25 @@ export class CenaHistoria extends Phaser.Scene {
         this.botoesNavegacao.forEach((b) => b?.destroy());
         this.botoesNavegacao = [];
 
+        if (this.ehDerrota) {
+            const btnResultados = criarBotaoSemIcone(this, {
+                x: 576,
+                y: 668,
+                texto: "VER RESULTADOS",
+                largura: 240,
+                altura: 46,
+                tamanhoFonte: 16,
+                cor: 0x4a322e,
+                corHover: 0x65433d,
+                corBorda: 0x9e6a60,
+                aoClicar: () => this.avancarCena(),
+            });
+            this.botoesNavegacao.push(btnResultados);
+            return;
+        }
+
         const ehPrimeira = this.indiceCena === 0;
-        const ehUltima = this.indiceCena === CENAS_HISTORIA.length - 1;
+        const ehUltima = this.indiceCena === this.cenas.length - 1;
 
         if (ehPrimeira) {
             // Apenas o botão de avançar centralizado
@@ -230,7 +262,14 @@ export class CenaHistoria extends Phaser.Scene {
     avancarCena() {
         if (this.emTransicao) return;
 
-        if (this.indiceCena < CENAS_HISTORIA.length - 1) {
+        if (this.ehDerrota) {
+            this.scene.start("CenaRelatorioBatalha", {
+                fimDeJogo: this.fimDeJogo,
+            });
+            return;
+        }
+
+        if (this.indiceCena < this.cenas.length - 1) {
             this.indiceCena++;
             this.exibirCena(this.indiceCena, true);
         } else {

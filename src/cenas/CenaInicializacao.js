@@ -62,6 +62,10 @@ export class CenaInicializacao extends Phaser.Scene {
         this.load.image("historia_cena4", "./src/assets/historia/cena4.jfif");
         this.load.image("historia_cena5", "./src/assets/historia/cena5.jfif");
         this.load.image("historia_cena6", "./src/assets/historia/cena6.jfif");
+        this.load.image(
+            "historia_derrota",
+            "./src/assets/historia/cena_derrota.jfif",
+        );
 
         const caminhoCastor = "./src/assets/personagens/castor/";
 

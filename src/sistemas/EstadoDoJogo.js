@@ -73,6 +73,7 @@ class EstadoDoJogo {
         }));
 
         this.ataquesAtivos = [];
+        this.regioesRecemDefendidas = [];
         this.diaPreparado = false;
         this.idRegiaoSelecionada = null;
         this.ultimoRelatorioBatalha = null;
@@ -153,6 +154,27 @@ class EstadoDoJogo {
                     : 1;
     }
 
+    obterDistanciaDaRepresa(regiao) {
+        if (regiao.ehBase) return 0;
+        if (regiao.anel === "interno") return 1;
+        return 2;
+    }
+
+    obterQuantidadeFrentesDesejada() {
+        if (this.dia === 1) return 1;
+        if (this.dia <= 3) return 2;
+        return 3 + Math.floor(this.dia / 10);
+    }
+
+    ordenarCandidatosPorProximidade(regioes) {
+        const grupos = [[], [], []];
+        for (const regiao of regioes) {
+            grupos[this.obterDistanciaDaRepresa(regiao)].push(regiao);
+        }
+        grupos.forEach((grupo) => Phaser.Utils.Array.Shuffle(grupo));
+        return grupos.flat();
+    }
+
     obterCandidatosParaNovoAtaque() {
         const regioesHumanas = this.regioes.filter(
             (regiao) => regiao.dono === "humanos",
@@ -161,17 +183,27 @@ class EstadoDoJogo {
         const idsJaAtacados = new Set(
             this.ataquesAtivos.map((ataque) => ataque.idRegiao),
         );
+        const idsEvitar = new Set(this.regioesRecemDefendidas || []);
 
         if (regioesHumanas.length === 0) {
-            return this.regioes.filter(
+            const externos = this.regioes.filter(
                 (regiao) =>
                     regiao.anel === "externo" &&
                     regiao.dono === "animais" &&
                     !idsJaAtacados.has(regiao.id),
             );
+            const preferenciais = externos.filter(
+                (regiao) => !idsEvitar.has(regiao.id),
+            );
+            const fallback = externos.filter((regiao) =>
+                idsEvitar.has(regiao.id),
+            );
+            Phaser.Utils.Array.Shuffle(preferenciais);
+            Phaser.Utils.Array.Shuffle(fallback);
+            return [...preferenciais, ...fallback];
         }
 
-        const idsCandidatos = new Set();
+        const idsExpostos = new Set();
 
         for (const regiaoHumana of regioesHumanas) {
             for (const idVizinho of regiaoHumana.vizinhos) {
@@ -182,37 +214,113 @@ class EstadoDoJogo {
                     vizinho.dono === "animais" &&
                     !idsJaAtacados.has(vizinho.id)
                 ) {
-                    idsCandidatos.add(vizinho.id);
+                    idsExpostos.add(vizinho.id);
                 }
             }
         }
 
-        return [...idsCandidatos].map((id) => this.obterRegiao(id));
+        const expostosPreferenciais = [];
+        const fallbackRecemDefendidas = [];
+
+        for (const id of idsExpostos) {
+            const regiao = this.obterRegiao(id);
+            if (idsEvitar.has(id)) {
+                fallbackRecemDefendidas.push(regiao);
+            } else {
+                expostosPreferenciais.push(regiao);
+            }
+        }
+
+        // Demais áreas externas livres completam a cota quando houver menos vizinhos expostos
+        const externosRestantes = this.regioes.filter(
+            (regiao) =>
+                regiao.anel === "externo" &&
+                regiao.dono === "animais" &&
+                !idsJaAtacados.has(regiao.id) &&
+                !idsExpostos.has(regiao.id),
+        );
+        const externosPreferenciais = [];
+        for (const regiao of externosRestantes) {
+            if (idsEvitar.has(regiao.id)) {
+                fallbackRecemDefendidas.push(regiao);
+            } else {
+                externosPreferenciais.push(regiao);
+            }
+        }
+        Phaser.Utils.Array.Shuffle(externosPreferenciais);
+
+        return [
+            ...this.ordenarCandidatosPorProximidade(expostosPreferenciais),
+            ...externosPreferenciais,
+            ...this.ordenarCandidatosPorProximidade(fallbackRecemDefendidas),
+        ];
+    }
+
+    registrarAtaqueNaRegiao(regiao, forca) {
+        regiao.status = "sob_ataque";
+        this.atualizarNivelDeAmeaca(regiao, forca);
+    }
+
+    registrarDefesaBemSucedida(regiao, ataque) {
+        if (!ataque) {
+            regiao.status = "sob_ataque";
+            return false;
+        }
+
+        ataque.defesasBemSucedidas = (ataque.defesasBemSucedidas || 0) + 1;
+
+        if (ataque.defesasBemSucedidas >= 2) {
+            regiao.status = "seguro";
+            regiao.nivelAmeaca = 0;
+            this.removerAtaqueDaRegiao(regiao.id);
+            if (!this.regioesRecemDefendidas.includes(regiao.id)) {
+                this.regioesRecemDefendidas.push(regiao.id);
+            }
+            return true;
+        }
+
+        regiao.status = "sob_ataque";
+        return false;
     }
 
     garantirFrentesDeAtaque() {
-        const quantidadeDesejada = this.dia === 1 ? 1 : this.dia <= 3 ? 2 : 3;
-        const faltam = Math.max(
-            0,
-            quantidadeDesejada - this.ataquesAtivos.length,
-        );
-
-        if (faltam === 0) return;
-
-        const candidatos = this.obterCandidatosParaNovoAtaque();
-        Phaser.Utils.Array.Shuffle(candidatos);
-
-        candidatos.slice(0, faltam).forEach((regiao, indice) => {
-            const forca = this.criarForcaDeAtaque(indice);
-
-            regiao.status = "sob_ataque";
-            this.atualizarNivelDeAmeaca(regiao, forca);
-
-            this.ataquesAtivos.push({
-                idRegiao: regiao.id,
-                forca,
-            });
+        // Mantém o ataque preso em cada região até cair a 0% ou ser defendida 2 vezes
+        this.ataquesAtivos = this.ataquesAtivos.filter((ataque) => {
+            const regiao = this.obterRegiao(ataque.idRegiao);
+            return (
+                regiao &&
+                regiao.dono === "animais" &&
+                regiao.integridadeDefesa > 0
+            );
         });
+
+        this.ataquesAtivos.forEach((ataque, indice) => {
+            const regiao = this.obterRegiao(ataque.idRegiao);
+            ataque.forca = this.criarForcaDeAtaque(indice);
+            ataque.defesasBemSucedidas = ataque.defesasBemSucedidas || 0;
+            this.registrarAtaqueNaRegiao(regiao, ataque.forca);
+        });
+
+        const quantidadeDesejada = this.obterQuantidadeFrentesDesejada();
+        const qtdExistente = this.ataquesAtivos.length;
+        const faltam = Math.max(0, quantidadeDesejada - qtdExistente);
+
+        if (faltam > 0) {
+            const candidatos = this.obterCandidatosParaNovoAtaque();
+
+            candidatos.slice(0, faltam).forEach((regiao, indice) => {
+                const forca = this.criarForcaDeAtaque(qtdExistente + indice);
+
+                this.registrarAtaqueNaRegiao(regiao, forca);
+                this.ataquesAtivos.push({
+                    idRegiao: regiao.id,
+                    forca,
+                    defesasBemSucedidas: 0,
+                });
+            });
+        }
+
+        this.regioesRecemDefendidas = [];
     }
 
     prepararDia() {
@@ -471,10 +579,8 @@ class EstadoDoJogo {
             chanceDefesa >= 100 || Phaser.Math.Between(1, 100) <= chanceDefesa;
 
         if (defendeuSozinha) {
-            regiao.status = "seguro";
-            regiao.nivelAmeaca = 0;
-
-            this.removerAtaqueDaRegiao(regiao.id);
+            // Na 2a defesa bem-sucedida, os humanos recuam e trocam de área
+            this.registrarDefesaBemSucedida(regiao, ataque);
 
             this.estatisticas.regioesDefendidas++;
             this.estatisticas.regioesDefendidasSemJogador++;
@@ -597,15 +703,11 @@ class EstadoDoJogo {
         }
 
         if (jogadorVenceu) {
-            regiaoJogada.integridadeDefesa = Math.min(
-                100,
-                regiaoJogada.integridadeDefesa + Phaser.Math.Between(12, 20),
+            // Na 2a defesa bem-sucedida, os humanos recuam e trocam de área
+            const ataqueJogado = this.ataquesAtivos.find(
+                (ataque) => ataque.idRegiao === idRegiaoJogada,
             );
-
-            regiaoJogada.status = "seguro";
-            regiaoJogada.nivelAmeaca = 0;
-
-            this.removerAtaqueDaRegiao(idRegiaoJogada);
+            this.registrarDefesaBemSucedida(regiaoJogada, ataqueJogado);
 
             this.estatisticas.regioesDefendidas++;
         } else {
@@ -694,6 +796,7 @@ class EstadoDoJogo {
                 estatisticas: this.estatisticas,
                 regioes: this.regioes,
                 ataquesAtivos: this.ataquesAtivos,
+                regioesRecemDefendidas: this.regioesRecemDefendidas,
                 diaPreparado: this.diaPreparado,
                 ultimoRelatorioBatalha: this.ultimoRelatorioBatalha,
                 dataSalvamento: new Date().toLocaleString("pt-BR"),
@@ -725,6 +828,7 @@ class EstadoDoJogo {
             this.estatisticas = dados.estatisticas;
             this.regioes = dados.regioes;
             this.ataquesAtivos = dados.ataquesAtivos || [];
+            this.regioesRecemDefendidas = dados.regioesRecemDefendidas || [];
             this.diaPreparado = dados.diaPreparado || false;
             this.ultimoRelatorioBatalha = dados.ultimoRelatorioBatalha || null;
             return true;
